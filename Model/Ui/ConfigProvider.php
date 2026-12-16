@@ -2,8 +2,6 @@
 
 namespace Tryspeed\BitcoinPayment\Model\Ui;
 
-use Tryspeed\BitcoinPayment\Gateway\Http\Client\ClientMock;
-
 class ConfigProvider implements \Magento\Checkout\Model\ConfigProviderInterface
 {
     /**
@@ -32,10 +30,6 @@ class ConfigProvider implements \Magento\Checkout\Model\ConfigProviderInterface
         return [
             'payment' => [
                 self::CODE => [
-                    'transactionResults' => [
-                        ClientMock::SUCCESS => __('Success'),
-                        ClientMock::FAILURE => __('Fraud')
-                    ],
                     'description' => $description,
                     'logoDisplay' => $logDisp,
                     'logoImage' => $logoImg

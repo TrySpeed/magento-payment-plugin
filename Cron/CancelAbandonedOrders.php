@@ -47,14 +47,21 @@ class CancelAbandonedOrders
             return;
         }
 
+        // Never cancel an order whose Speed payment page may still be payable:
+        // wait at least the checkout TTL plus a 10-minute buffer for webhook delivery.
         $minutes = 30;
+        $ttl = $this->scopeConfig->getValue('payment/speedBitcoinPayment/checkout_ttl');
+        if (is_scalar($ttl) && ctype_digit((string)$ttl)) {
+            $minutes = max($minutes, (int)ceil(((int)$ttl) / 60) + 10);
+        }
 
         $thresholdTime = (new \DateTime())
             ->modify("-{$minutes} minutes")
             ->format('Y-m-d H:i:s');
 
         $cancelStatus = $this->scopeConfig->getValue(
-            self::XML_CANCEL_STATUS
+            self::XML_CANCEL_STATUS,
+            ScopeInterface::SCOPE_STORE
         );
 
         $validCancelStatuses = $this->orderConfig->getStateStatuses(Order::STATE_CANCELED);

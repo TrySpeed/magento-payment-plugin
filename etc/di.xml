@@ -19,17 +19,6 @@
             <argument name="methodCode" xsi:type="string">speedBitcoinPayment</argument>
         </arguments>
     </virtualType>
-    <!-- Logger, initialized with CustomPaymentGateway -->
-    <virtualType name="SpeedBitcoinPaymentLogger" type="Magento\Payment\Model\Method\Logger">
-        <arguments>
-            <argument name="config" xsi:type="object">SpeedBitcoinPaymentConfig</argument>
-        </arguments>
-    </virtualType>
-    <type name="Tryspeed\BitcoinPayment\Gateway\Http\Client\ClientMock">
-        <arguments>
-            <argument name="logger" xsi:type="object">SpeedBitcoinPaymentLogger</argument>
-        </arguments>
-    </type>
     <!-- Value handlers infrastructure -->
     <virtualType name="SpeedBitcoinPaymentValueHandlerPool" type="Magento\Payment\Gateway\Config\ValueHandlerPool">
         <arguments>

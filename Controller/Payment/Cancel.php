@@ -23,7 +23,7 @@ class Cancel extends Action
         OrderFactory $orderFactory,
         OrderResource $orderResource,
         \Tryspeed\BitcoinPayment\Logger\WebhooksLogger $logger,
-        ScopeConfigInterface $scopeConfig,
+        ScopeConfigInterface $scopeConfig
     ) {
         $this->checkoutSession = $checkoutSession;
         $this->orderFactory = $orderFactory;
@@ -38,7 +38,7 @@ class Cancel extends Action
         try {
             $orderId = (int)$this->getRequest()->getParam('order_id');
             $protectCode = $this->getRequest()->getParam('protected_code');
-            if (!$orderId || !$protectCode) {
+            if (!$orderId || !is_string($protectCode) || $protectCode === '') {
                 $this->messageManager->addErrorMessage(__('Unable to cancel the order. Please contact support.'));
                 return $this->_redirect('checkout/cart');
             }
@@ -52,7 +52,8 @@ class Cancel extends Action
 
             $cancel_status = $this->scopeConfig->getValue('payment/speedBitcoinPayment/cancel_order_status', \Magento\Store\Model\ScopeInterface::SCOPE_STORE);
 
-            if (!hash_equals($order->getProtectCode(), $protectCode)) {
+            $orderProtectCode = (string)$order->getProtectCode();
+            if ($orderProtectCode === '' || !hash_equals($orderProtectCode, $protectCode)) {
                 $this->logger->warning('Unauthorized order cancellation attempt', [
                     'ip' => $this->getRequest()->getServer('REMOTE_ADDR')
                 ]);
@@ -75,7 +76,7 @@ class Cancel extends Action
             }
 
             $this->checkoutSession->restoreQuote();
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $this->logger->error('Error canceling order', ['exception' => $e->getMessage()]);
             $this->messageManager->addErrorMessage(__('Unable to cancel the order. Please contact support.'));
         }

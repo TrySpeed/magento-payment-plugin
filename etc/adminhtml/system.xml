@@ -2,19 +2,127 @@
 <config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_file.xsd">
     <system>
         <section id="payment">
-            <resource>Tryspeed_BitcoinPayment::config</resource>
             <group id="speedBitcoinPayment" translate="label" type="text" sortOrder="1" showInDefault="1" showInWebsite="1" showInStore="1">
                 <label>Speed Bitcoin Payment</label>
                 <comment>Speed is a lightning-network-based bitcoin payment gateway. Use a bitcoin or Lightning wallet to make a payment</comment>
-                <field id="modeinfo" translate="label" type="text" sortOrder="0" showInDefault="1" showInWebsite="1" showInStore="1">
-                    <frontend_model>Tryspeed\BitcoinPayment\Block\Adminhtml\Form\Field\Modeinfo</frontend_model>
-                </field>
+                
                 <fieldset_css>complex speed-admin-config</fieldset_css>
                 <frontend_model>Tryspeed\BitcoinPayment\Block\Adminhtml\Config\Fieldset</frontend_model>
                 <attribute type="displayIn">recommended_solutions</attribute>
-                <include path="Tryspeed_BitcoinPayment::system/basic.xml"/>
-                <include path="Tryspeed_BitcoinPayment::system/test.xml"/>
-                <include path="Tryspeed_BitcoinPayment::system/live.xml"/>
+                <field id="active" translate="label" type="select" sortOrder="1" showInDefault="1" showInWebsite="1" showInStore="0">
+                <label>Plugin Status</label>
+                <source_model>Tryspeed\BitcoinPayment\Model\Adminhtml\Source\Status</source_model>
+                <config_path>payment/speedBitcoinPayment/active</config_path>
+                </field>
+                <field id="title" translate="label" type="text" sortOrder="3" showInDefault="1" showInWebsite="1"
+                    showInStore="1">
+                <label>Payment Method Name *</label>
+                <frontend_class>validate-length maximum-length-30 minimum-length-1</frontend_class>
+                <config_path>payment/speedBitcoinPayment/title</config_path>
+                <validate>validate-paymentMethod</validate>
+                <comment>
+                    <![CDATA[The name entered here will appear on the payment method section of the checkout page.]]>
+                </comment>
+                </field>
+                <field id="description" translate="label" type="textarea" sortOrder="4" showInDefault="1" showInWebsite="1"
+                    showInStore="1">
+                <label>Payment Method Description *</label>
+                <frontend_class>validate-length maximum-length-250 minimum-length-1</frontend_class>
+                <config_path>payment/speedBitcoinPayment/description</config_path>
+                <validate>validate-paymentMethodDesc</validate>
+                <comment>
+                    <![CDATA[The description entered here will appear on the payment method section of the checkout page.]]>
+                </comment>
+                </field>
+                <field id="sort_order" translate="label" type="text" sortOrder="5" showInDefault="1" showInWebsite="1" showInStore="0">
+                    <label>Payment Method Sequence *</label>
+                    <frontend_class>validate-number</frontend_class>
+                    <validate>validate-methodSeq</validate>
+                    <config_path>payment/speedBitcoinPayment/sort_order</config_path>
+                </field>
+                <field id="new_order_status" translate="label" type="select" sortOrder="200" showInDefault="1" showInWebsite="1" showInStore="0" canRestore="1">
+                    <label>New Order Status</label>
+                    <source_model>Magento\Sales\Model\ResourceModel\Order\Status\Collection</source_model>
+                    <config_path>payment/speedBitcoinPayment/new_order_status</config_path>
+                </field>
+                <field id="cancel_order_status" translate="label" type="select" sortOrder="210" showInDefault="1" showInWebsite="1" showInStore="0" canRestore="1">
+                    <label>Cancel Order Status</label>
+                    <source_model>Magento\Sales\Model\ResourceModel\Order\Status\Collection</source_model>
+                    <config_path>payment/speedBitcoinPayment/cancel_order_status</config_path>
+                </field>
+                <field id="hide_pending_orders" translate="label" type="select" sortOrder="211" showInDefault="1" showInWebsite="1" showInStore="0">
+                    <label>Hide Pending and Abandoned Customer Orders</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <config_path>payment/speedBitcoinPayment/hide_pending_orders</config_path>
+                    <comment>
+                    <![CDATA[Enable this option to automatically hide orders that are left pending or abandoned by customers and not completed within the defined time.]]>
+                </comment>
+                </field>
+                <field id="enable_auto_cancel" translate="label" type="select" sortOrder="212" showInDefault="1" showInWebsite="1" showInStore="0">
+                    <label>Auto-Cancel Abandoned Orders</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <config_path>payment/speedBitcoinPayment/enable_auto_cancel</config_path>
+                    <comment>
+                    <![CDATA[When enabled, the plugin runs an hourly background job to automatically cancel customer's orders that remain abandoned for more than 30 mins.]]>
+                </comment>
+                </field>
+                <field id="descriptor" translate="label" type="text" sortOrder="5" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Statement Descriptor *</label>
+                <frontend_class>validate-length maximum-length-250 minimum-length-1</frontend_class>
+                <config_path>payment/speedBitcoinPayment/descriptor</config_path>
+                <validate>validate-statementDesc</validate>
+                <comment>
+                    <![CDATA[This note will be visible to your customer in their wallet app when they initiate the payment.]]>
+                </comment>
+                </field>
+                <field id="payment_description" translate="label" type="text" sortOrder="6" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Payment Description</label>
+                <frontend_class>validate-length maximum-length-250 minimum-length-1</frontend_class>
+                <config_path>payment/speedBitcoinPayment/payment_description</config_path>
+                <comment>
+                    <![CDATA[Enter a description that will be displayed to customers on the Speed payment page during checkout.]]>
+                </comment>
+                </field>
+                <field id="checkout_ttl" translate="label" type="text" sortOrder="7" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>TTL (seconds)</label>
+                    <frontend_class>validate-digits validate-ttl validate-ttl-range</frontend_class>
+                    <config_path>payment/speedBitcoinPayment/checkout_ttl</config_path>
+                    <comment>
+                        <![CDATA[Enter the TTL value in seconds. Minimum 300 seconds (5 minutes) and maximum 86,400 seconds (24 hours).]]>
+                    </comment>
+                </field>
+                <field id="logsec" translate="label comment" type="radios" sortOrder="8" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Select image you want to show during customer checkout *</label>
+                    <source_model>Tryspeed\BitcoinPayment\Model\Config\Source\LogoDisplay</source_model>
+                    <config_path>payment/speedBitcoinPayment/logsec</config_path>
+                </field>
+                <field id="speed_live_pk" translate="label" type="text" sortOrder="12" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Api Key *</label>
+                    <validate>validate-livePk</validate>
+                    <backend_model>Tryspeed\BitcoinPayment\Model\Config\Backend\LiveKey</backend_model>
+                    <comment>
+                        <![CDATA[Retrieve your API key from your <a target="_blank" rel="noopener noreferrer" href="https://app.tryspeed.com">Speed account</a>. Any invalid values will be rejected, and only those starting with "rk_live_" will be saved.]]>
+                    </comment>
+                </field>
+                <field id="speed_webhook_url" translate="label" type="text" sortOrder="13" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Webhook URL</label>
+                    <frontend_model>Tryspeed\BitcoinPayment\Block\Adminhtml\Form\Field\Livewebhookurl</frontend_model>
+                    <comment>
+                        <![CDATA[To mark an order as paid using a webhook, simply paste the URL provided above into the "Endpoint URL" field located in the "Speed > Developer > Webhooks" section.]]>
+                    </comment>
+                </field>
+                <field id="speed_live_sk" translate="label" type="text" sortOrder="14" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Webhook Signing Secret Key *</label>
+                    <validate>validate-liveSsk</validate>
+                    <backend_model>Tryspeed\BitcoinPayment\Model\Config\Backend\LiveKey</backend_model>
+                    <comment>
+                        <![CDATA[To locate the "Webhook Signing Secret Key", access the endpoint added on your <a target="_blank" rel="noopener noreferrer" href="https://app.tryspeed.com">Speed account</a>, locate the signing secret key and click on "reveal". Any invalid values will be rejected, and only those beginning with "wsec_" will be saved.]]>
+                    </comment>
+                </field>
+                <field id="key_validation" translate="label" type="text" sortOrder="15" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label></label>
+                    <frontend_model>Tryspeed\BitcoinPayment\Block\Adminhtml\Form\Field\Livevalidation</frontend_model>
+                </field>
             </group>
         </section>
     </system>
