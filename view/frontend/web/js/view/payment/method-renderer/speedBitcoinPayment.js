@@ -33,6 +33,9 @@ define([
 
     webhookValidated: null,
 
+    // Incremented per webhook check; callbacks of superseded checks are ignored.
+    webhookCheckGeneration: 0,
+
     initObservable: function () {
       this._super().observe(["logoImage", "shouldDisplayImage"]);
 
@@ -124,6 +127,10 @@ define([
 
     validateWebhook: function () {
       var self = this;
+      var generation = ++self.webhookCheckGeneration;
+      var isCurrent = function () {
+        return generation === self.webhookCheckGeneration && self.isStillSelected();
+      };
 
       self.webhookValidated = null;
       self.isPlaceOrderActionAllowed(false);
@@ -135,7 +142,7 @@ define([
         timeout: 10000,
 
         success: function (response) {
-          if (!self.isStillSelected()) return;
+          if (!isCurrent()) return;
 
           if (!response.active) {
             self.webhookValidated = false;
@@ -155,7 +162,7 @@ define([
         },
 
         error: function () {
-          if (!self.isStillSelected()) return;
+          if (!isCurrent()) return;
 
           self.webhookValidated = false;
 

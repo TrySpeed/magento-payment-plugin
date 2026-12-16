@@ -16,6 +16,9 @@ class CancelAbandonedOrders
     const XML_ENABLE = 'payment/speedBitcoinPayment/enable_auto_cancel';
     const XML_CANCEL_STATUS = 'payment/speedBitcoinPayment/cancel_order_status';
     const PAYMENT_METHOD = 'speedBitcoinPayment';
+    const XML_CHECKOUT_TTL = 'payment/speedBitcoinPayment/checkout_ttl';
+    const MIN_MINUTES = 30;
+    const WEBHOOK_BUFFER_MINUTES = 10;
 
     protected $orderCollectionFactory;
     protected $scopeConfig;
@@ -47,16 +50,9 @@ class CancelAbandonedOrders
             return;
         }
 
-        // Never cancel an order whose Speed payment page may still be payable:
-        // wait at least the checkout TTL plus a 10-minute buffer for webhook delivery.
-        $minutes = 30;
-        $ttl = $this->scopeConfig->getValue('payment/speedBitcoinPayment/checkout_ttl');
-        if (is_scalar($ttl) && ctype_digit((string)$ttl)) {
-            $minutes = max($minutes, (int)ceil(((int)$ttl) / 60) + 10);
-        }
-
+        // Pre-filter with the global minimum; each order is then checked against its own store's TTL.
         $thresholdTime = (new \DateTime())
-            ->modify("-{$minutes} minutes")
+            ->modify('-' . self::MIN_MINUTES . ' minutes')
             ->format('Y-m-d H:i:s');
 
         $cancelStatus = $this->scopeConfig->getValue(
@@ -87,8 +83,22 @@ class CancelAbandonedOrders
             self::PAYMENT_METHOD
         );
 
+        $minutesByStore = [];
+        $now = new \DateTime();
+
         foreach ($collection as $order) {
             try {
+                // Never cancel an order whose Speed payment page may still be payable:
+                // wait at least the store's checkout TTL plus a buffer for webhook delivery.
+                $storeId = (int)$order->getStoreId();
+                if (!isset($minutesByStore[$storeId])) {
+                    $minutesByStore[$storeId] = $this->getWaitMinutes($storeId);
+                }
+                $orderThreshold = (clone $now)->modify('-' . $minutesByStore[$storeId] . ' minutes');
+                if (new \DateTime((string)$order->getCreatedAt()) >= $orderThreshold) {
+                    continue;
+                }
+
                 if (!$order->canCancel()) {
                     $this->logger->warning(
                         'Speed auto-cancel skipped: order cannot be canceled',
@@ -116,5 +126,21 @@ class CancelAbandonedOrders
                 );
             }
         }
+    }
+
+    /**
+     * Minutes to wait before an order of the given store may be auto-canceled.
+     *
+     * Uses the same store-scoped TTL as payment page creation, with a 30-minute minimum.
+     */
+    private function getWaitMinutes(int $storeId): int
+    {
+        $minutes = self::MIN_MINUTES;
+        $ttl = $this->scopeConfig->getValue(self::XML_CHECKOUT_TTL, ScopeInterface::SCOPE_STORE, $storeId);
+        if (is_scalar($ttl) && ctype_digit((string)$ttl)) {
+            $minutes = max($minutes, (int)ceil(((int)$ttl) / 60) + self::WEBHOOK_BUFFER_MINUTES);
+        }
+
+        return $minutes;
     }
 }

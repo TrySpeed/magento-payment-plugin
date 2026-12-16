@@ -118,7 +118,13 @@ class Index extends \Magento\Framework\App\Action\Action
 
         $url = 'https://api.tryspeed.com/payment-page';
         $encodedData = json_encode($params);
-        $this->webhooksLogger->info('Payment page params', ['data' => $encodedData]);
+        // Log only non-sensitive fields: cancel_url carries the order's protect code.
+        $this->webhooksLogger->info('Payment page request', [
+            'order_id' => $orderId,
+            'amount' => $amount,
+            'currency' => $currency,
+            'ttl' => $params['ttl'] ?? null,
+        ]);
         $curl = curl_init($url);
         curl_setopt_array($curl, [
             CURLOPT_RETURNTRANSFER    => true,
@@ -146,7 +152,16 @@ class Index extends \Magento\Framework\App\Action\Action
         }
 
         $result = json_decode($curlResponse);
-        $this->webhooksLogger->info('Payment page response', ['data' => $result]);
+        // Allowlist response fields; never log URLs (they may echo cancel_url) or other tokens.
+        $logData = ['order_id' => $orderId];
+        if (is_object($result)) {
+            foreach (['id', 'object', 'status', 'amount', 'currency'] as $field) {
+                if (isset($result->$field) && is_scalar($result->$field)) {
+                    $logData[$field] = $result->$field;
+                }
+            }
+        }
+        $this->webhooksLogger->info('Payment page response', $logData);
 
         if (
             is_object($result) && !empty($result->url) && is_string($result->url)

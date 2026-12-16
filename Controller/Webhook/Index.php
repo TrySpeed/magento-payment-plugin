@@ -268,9 +268,23 @@ class Index extends Action implements CsrfAwareActionInterface
             if (!is_numeric($checkoutData['amount_paid'])) {
                 return 'amount_paid is not numeric';
             }
+            // Apply the same rule Speed used to mark the session PAID:
+            // amount_paid >= amount - amount * (amount_paid_tolerance / 100). Defaults to 0% (full amount).
+            $tolerance = 0.0;
+            if (isset($checkoutData['amount_paid_tolerance']) && is_numeric($checkoutData['amount_paid_tolerance'])) {
+                $tolerance = min(100.0, max(0.0, (float)$checkoutData['amount_paid_tolerance']));
+            }
+            $minimumPaid = round($expectedAmount - ($expectedAmount * $tolerance / 100), 2);
+
             $amountPaid = round((float)$checkoutData['amount_paid'], 2);
-            if ($amountPaid + 0.009 < $expectedAmount) {
-                return sprintf('amount paid %s is less than order total %s', $amountPaid, $expectedAmount);
+            if ($amountPaid <= 0 || $amountPaid + 0.009 < $minimumPaid) {
+                return sprintf(
+                    'amount paid %s is less than required %s (order total %s, tolerance %s%%)',
+                    $amountPaid,
+                    $minimumPaid,
+                    $expectedAmount,
+                    $tolerance
+                );
             }
         }
 

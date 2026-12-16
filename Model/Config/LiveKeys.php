@@ -12,8 +12,9 @@ use Magento\Store\Model\ScopeInterface;
  * Reads the Speed live keys.
  *
  * Keys are now saved to payment/speedBitcoinPayment/<field>. Older plugin versions
- * saved them to payment/speedBitcoinPayment/live/<field>; that path is used as a
- * fallback so existing installs keep working without a data migration.
+ * saved them to payment/speedBitcoinPayment/live/<field>. The MigrateLegacyLiveKeys data
+ * patch copies those rows to the current path at their original scopes, so scope
+ * inheritance resolves correctly; the legacy path remains only as a last-resort fallback.
  */
 class LiveKeys
 {
