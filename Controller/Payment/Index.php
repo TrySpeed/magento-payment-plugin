@@ -8,11 +8,15 @@ use Magento\Store\Model\StoreManagerInterface;
 
 class Index extends \Magento\Framework\App\Action\Action
 {
+    /** Payment additional_information key: Unix time the latest Speed payment page expires. */
+    const PAGE_EXPIRES_AT_KEY = 'speed_page_expires_at';
+
     protected $resultJsonFactory;
     protected $scopeConfig;
     protected $storeManager;
     protected $checkoutSession;
     protected $webhooksLogger;
+    protected $paymentRepository;
 
     public function __construct(
         Context $context,
@@ -20,13 +24,15 @@ class Index extends \Magento\Framework\App\Action\Action
         ScopeConfigInterface $scopeConfig,
         \Magento\Checkout\Model\Session $checkoutSession,
         StoreManagerInterface $storeManager,
-        \Tryspeed\BitcoinPayment\Logger\WebhooksLogger $webhooksLogger
+        \Tryspeed\BitcoinPayment\Logger\WebhooksLogger $webhooksLogger,
+        \Magento\Sales\Api\OrderPaymentRepositoryInterface $paymentRepository
     ) {
         $this->resultJsonFactory = $resultJsonFactory;
         $this->scopeConfig = $scopeConfig;
         $this->checkoutSession = $checkoutSession;
         $this->storeManager = $storeManager;
         $this->webhooksLogger = $webhooksLogger;
+        $this->paymentRepository = $paymentRepository;
         parent::__construct($context);
     }
     public function execute()
@@ -125,6 +131,7 @@ class Index extends \Magento\Framework\App\Action\Action
             'currency' => $currency,
             'ttl' => $params['ttl'] ?? null,
         ]);
+        $requestedAt = time();
         $curl = curl_init($url);
         curl_setopt_array($curl, [
             CURLOPT_RETURNTRANSFER    => true,
@@ -167,11 +174,32 @@ class Index extends \Magento\Framework\App\Action\Action
             is_object($result) && !empty($result->url) && is_string($result->url)
             && stripos($result->url, 'https://') === 0
         ) {
+            if (isset($params['ttl'])) {
+                $this->storePageExpiry($payment, $requestedAt + $params['ttl'], $orderId);
+            }
             $response->setData(['redirect_url' => $result->url . "?source_type=magento2"]);
             return $response;
         }
 
         $this->webhooksLogger->error('Speed API returned no payment URL', ['order_id' => $orderId]);
         return $response->setData(['error' => true, 'message' => 'Unable to initiate payment.']);
+    }
+
+    /**
+     * Remember when the payment page expires so auto-cancel waits for this page's own TTL.
+     * Keeps the latest expiry if several pages were created for the order. Never blocks the redirect.
+     */
+    private function storePageExpiry($payment, int $expiresAt, int $orderId): void
+    {
+        try {
+            $current = $payment->getAdditionalInformation(self::PAGE_EXPIRES_AT_KEY);
+            if (is_scalar($current) && ctype_digit((string)$current) && (int)$current >= $expiresAt) {
+                return;
+            }
+            $payment->setAdditionalInformation(self::PAGE_EXPIRES_AT_KEY, $expiresAt);
+            $this->paymentRepository->save($payment);
+        } catch (\Throwable $e) {
+            $this->webhooksLogger->error('Unable to store payment page expiry', ['order_id' => $orderId, 'error' => $e->getMessage()]);
+        }
     }
 }

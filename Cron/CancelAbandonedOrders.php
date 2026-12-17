@@ -84,18 +84,12 @@ class CancelAbandonedOrders
         );
 
         $minutesByStore = [];
-        $now = new \DateTime();
+        $now = time();
 
         foreach ($collection as $order) {
             try {
-                // Never cancel an order whose Speed payment page may still be payable:
-                // wait at least the store's checkout TTL plus a buffer for webhook delivery.
-                $storeId = (int)$order->getStoreId();
-                if (!isset($minutesByStore[$storeId])) {
-                    $minutesByStore[$storeId] = $this->getWaitMinutes($storeId);
-                }
-                $orderThreshold = (clone $now)->modify('-' . $minutesByStore[$storeId] . ' minutes');
-                if (new \DateTime((string)$order->getCreatedAt()) >= $orderThreshold) {
+                // Never cancel an order whose Speed payment page may still be payable.
+                if ($now < $this->getCancelAfter($order, $minutesByStore)) {
                     continue;
                 }
 
@@ -129,7 +123,37 @@ class CancelAbandonedOrders
     }
 
     /**
-     * Minutes to wait before an order of the given store may be auto-canceled.
+     * Unix time after which the order may be auto-canceled.
+     *
+     * With a stored page expiry: the later of created_at + 30 minutes and expiry + webhook buffer.
+     * Without one (orders placed before 2.0.17, or created with no valid TTL, so Speed used its default):
+     * falls back to the store's current TTL rule from getWaitMinutes().
+     */
+    private function getCancelAfter(Order $order, array &$minutesByStore): int
+    {
+        $createdAt = (new \DateTime((string)$order->getCreatedAt(), new \DateTimeZone('UTC')))->getTimestamp();
+
+        $payment = $order->getPayment();
+        $expiresAt = $payment
+            ? $payment->getAdditionalInformation(\Tryspeed\BitcoinPayment\Controller\Payment\Index::PAGE_EXPIRES_AT_KEY)
+            : null;
+        if (is_scalar($expiresAt) && ctype_digit((string)$expiresAt)) {
+            return max(
+                $createdAt + self::MIN_MINUTES * 60,
+                (int)$expiresAt + self::WEBHOOK_BUFFER_MINUTES * 60
+            );
+        }
+
+        $storeId = (int)$order->getStoreId();
+        if (!isset($minutesByStore[$storeId])) {
+            $minutesByStore[$storeId] = $this->getWaitMinutes($storeId);
+        }
+
+        return $createdAt + $minutesByStore[$storeId] * 60;
+    }
+
+    /**
+     * Fallback minutes to wait for orders with no stored page expiry.
      *
      * Uses the same store-scoped TTL as payment page creation, with a 30-minute minimum.
      */

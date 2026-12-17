@@ -14,7 +14,9 @@ use Tryspeed\BitcoinPayment\Model\Config\LiveKeys;
  *
  * Without this, a current-path value at default scope would be inherited by a website and
  * hide that website's own legacy key. Existing non-empty current-path values are never
- * overwritten. Legacy rows are kept so a downgrade still finds them.
+ * overwritten. Legacy rows are kept, but EncryptLiveKeys has encrypted them: older plugin
+ * versions read these values as plaintext, so a rollback must first restore the legacy
+ * credentials to plaintext (re-enter them in admin, or decrypt the rows) before they work.
  */
 class MigrateLegacyLiveKeys implements DataPatchInterface
 {
