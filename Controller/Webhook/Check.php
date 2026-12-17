@@ -4,30 +4,39 @@ namespace Tryspeed\BitcoinPayment\Controller\Webhook;
 
 use Magento\Framework\App\Action\Action;
 use Magento\Framework\App\Action\Context;
-use Magento\Framework\Controller\Result\JsonFactory;
+use Magento\Framework\App\CacheInterface;
 use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\Controller\Result\JsonFactory;
 use Magento\Store\Model\StoreManagerInterface;
 use Tryspeed\BitcoinPayment\Logger\WebhooksLogger;
+use Tryspeed\BitcoinPayment\Model\Config\LiveKeys;
 
 class Check extends Action
 {
+    private const CACHE_PREFIX = 'tryspeed_webhook_status_';
+    private const CACHE_TTL_ACTIVE = 600;   // 10 minutes
+    private const CACHE_TTL_INACTIVE = 60;  // 1 minute
+
     protected $resultJsonFactory;
     protected $scopeConfig;
     protected $storeManager;
     protected $webhooksLogger;
+    protected $cache;
 
     public function __construct(
         Context $context,
         JsonFactory $resultJsonFactory,
         ScopeConfigInterface $scopeConfig,
         StoreManagerInterface $storeManager,
-        WebhooksLogger $webhooksLogger
+        WebhooksLogger $webhooksLogger,
+        CacheInterface $cache
     ) {
         parent::__construct($context);
         $this->resultJsonFactory = $resultJsonFactory;
         $this->scopeConfig       = $scopeConfig;
         $this->storeManager      = $storeManager;
         $this->webhooksLogger    = $webhooksLogger;
+        $this->cache             = $cache;
     }
 
     public function execute()
@@ -35,43 +44,72 @@ class Check extends Action
         $result = $this->resultJsonFactory->create();
 
         try {
-            $active = $this->checkWebhookStatus();
-
             return $result->setData([
                 'success' => true,
-                'active'  => $active
+                'active'  => $this->getWebhookStatus()
             ]);
-        } catch (\Exception $e) {
-            $this->webhooksLogger->error("EXCEPTION: " . $e->getMessage());
+        } catch (\Throwable $e) {
+            $this->webhooksLogger->error("Webhook status check failed: " . $e->getMessage());
 
             return $result->setData([
                 'success' => false,
                 'active'  => false,
-                'message' => $e->getMessage()
+                'message' => (string)__('Unable to verify payment method availability.')
             ]);
         }
     }
 
-    private function checkWebhookStatus()
+    /**
+     * Returns the cached webhook status, querying the Speed API at most once per TTL.
+     * This endpoint is public, so it must not trigger an outbound API call per request.
+     *
+     * @return bool
+     */
+    private function getWebhookStatus(): bool
     {
-        $trans_mode =
-            $this->scopeConfig->getValue('payment/speedBitcoinPayment/speed_mode', \Magento\Store\Model\ScopeInterface::SCOPE_STORE);
+        $key = LiveKeys::get($this->scopeConfig, LiveKeys::PUBLISHABLE_KEY);
+        $secret = LiveKeys::get($this->scopeConfig, LiveKeys::SIGNING_SECRET);
 
-        if ($trans_mode === 'test') {
-            $key   = $this->scopeConfig->getValue('payment/speedBitcoinPayment/test/speed_test_pk');
-            $s_key = $this->scopeConfig->getValue('payment/speedBitcoinPayment/test/speed_test_sk');
-        } else {
-            $key   = $this->scopeConfig->getValue('payment/speedBitcoinPayment/live/speed_live_pk');
-            $s_key = $this->scopeConfig->getValue('payment/speedBitcoinPayment/live/speed_live_sk');
+        if ($key === null || $secret === null) {
+            return false;
         }
 
-        $storeUrl = $this->storeManager->getStore()->getBaseUrl(\Magento\Framework\UrlInterface::URL_TYPE_WEB);
-        $webhook_url = $storeUrl . 'tryspeed/webhook';
+        $webhookUrl = $this->getWebhookUrl();
 
+        // Key changes (or a different store URL) produce a new cache entry automatically.
+        $cacheKey = self::CACHE_PREFIX . hash('sha256', $key . '|' . $secret . '|' . $webhookUrl);
+        $cached = $this->cache->load($cacheKey);
+        if ($cached === '1' || $cached === '0') {
+            return $cached === '1';
+        }
+
+        $active = $this->checkWebhookStatus($key, $secret, $webhookUrl);
+        $this->cache->save(
+            $active ? '1' : '0',
+            $cacheKey,
+            [\Magento\Framework\App\Config::CACHE_TAG],
+            $active ? self::CACHE_TTL_ACTIVE : self::CACHE_TTL_INACTIVE
+        );
+
+        return $active;
+    }
+
+    private function getWebhookUrl(): string
+    {
+        $storeUrl = $this->storeManager->getStore()->getBaseUrl(\Magento\Framework\UrlInterface::URL_TYPE_WEB);
+
+        return $storeUrl . 'tryspeed/webhook';
+    }
+
+    private function checkWebhookStatus(string $key, string $secret, string $webhookUrl): bool
+    {
         $params = [
-            'url'    => $webhook_url,
-            'secret' => $s_key
+            'url'    => $webhookUrl,
+            'secret' => $secret
         ];
+
+        // Never log the API key or signing secret.
+        $this->webhooksLogger->info('Webhook status check', ['url' => $webhookUrl]);
 
         $url = 'https://api.tryspeed.com/webhooks/verify-secret';
 
@@ -89,6 +127,7 @@ class Check extends Action
             CURLOPT_SSL_VERIFYHOST    => 2,
             CURLOPT_TIMEOUT           => 10,
             CURLOPT_CONNECTTIMEOUT    => 5,
+            CURLOPT_FOLLOWLOCATION    => false,
         ]);
 
         $response = curl_exec($curl);
@@ -96,18 +135,17 @@ class Check extends Action
         $httpCode = curl_getinfo($curl, CURLINFO_HTTP_CODE);
         curl_close($curl);
 
+        $this->webhooksLogger->info('Webhook status check result', ['http_code' => $httpCode]);
+
         if ($httpCode !== 200 || !$response || $curlError) {
             return false;
         }
 
-        $result = $response ? json_decode($response) : null;
+        $result = json_decode($response);
 
         if (isset($result->exists) && $result->exists === true) {
-            if (isset($result->status) && strtolower($result->status) === 'active') {
-                return true;
-            }
-
-            return false;
+            return isset($result->status) && is_string($result->status)
+                && strtolower($result->status) === 'active';
         }
 
         $this->webhooksLogger->error('Webhook verify: endpoint not found for provided URL/secret');

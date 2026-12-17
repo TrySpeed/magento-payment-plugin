@@ -2,7 +2,8 @@ define(["jquery"], function ($) {
   "use strict";
   return function (target) {
     function isModuleEnabled() {
-      const activeField = $("#payment_us_speedBitcoinPayment_basic_active");
+      // Section prefix (payment_us_, payment_other_, ...) depends on merchant country.
+      const activeField = $('select[id$="speedBitcoinPayment_active"]');
 
       if (!activeField.length) {
         return false;
@@ -16,7 +17,7 @@ define(["jquery"], function ($) {
       }
       return value !== null && value.trim() !== "";
     }
-    function validateTTL(value) {
+    function validateTTL(value){
       if (!isModuleEnabled()) {
         return true;
       }
@@ -58,25 +59,11 @@ define(["jquery"], function ($) {
       $.mage.__("Enter Statement Descriptor."),
     );
     $.validator.addMethod(
-      "validate-testPk",
-      function (value) {
-        return validateField(value);
-      },
-      $.mage.__("Enter Test publishable key."),
-    );
-    $.validator.addMethod(
       "validate-livePk",
       function (value) {
         return validateField(value);
       },
       $.mage.__("Enter Live publishable key."),
-    );
-    $.validator.addMethod(
-      "validate-testSsk",
-      function (value) {
-        return validateField(value);
-      },
-      $.mage.__("Enter Webhook Test Signing Secret Key"),
     );
     $.validator.addMethod(
       "validate-liveSsk",

@@ -2,80 +2,125 @@
 
 namespace Tryspeed\BitcoinPayment\Helper;
 
-use Magento\Framework\App\Config\ScopeConfigInterface;
 use Tryspeed\BitcoinPayment\Exception\WebhookException;
 
 class Webhook
 {
-    protected $output = null;
     public const SECRET_PREFIX = "wsec_";
+
+    /**
+     * Maximum allowed clock difference (seconds) between the webhook timestamp and now.
+     * Requests outside this window are rejected to prevent replay of captured webhooks.
+     */
+    public const TIMESTAMP_TOLERANCE = 300;
+
     private $secret;
-    protected $request;
-    protected $response;
     protected $logger;
-    protected $scopeConfig;
 
     public function __construct(
-        \Magento\Framework\App\Request\Http $request,
-        \Magento\Framework\App\Response\Http $response,
-        ScopeConfigInterface $scopeConfig,
         \Tryspeed\BitcoinPayment\Logger\WebhooksLogger $logger
     ) {
-        $this->request = $request;
-        $this->response = $response;
         $this->logger = $logger;
-        $this->scopeConfig = $scopeConfig;
     }
 
-    public function setOutput(\Symfony\Component\Console\Output\OutputInterface $output)
-    {
-        $this->output = $output;
-    }
-
+    /**
+     * Verify a signed webhook and return the decoded payload.
+     *
+     * @param string $payload
+     * @param array $headers
+     * @param string|null $secret
+     * @return array
+     * @throws WebhookException
+     */
     public function verify($payload, $headers, $secret)
     {
-        if (substr($secret, 0, strlen(Webhook::SECRET_PREFIX)) === Webhook::SECRET_PREFIX) {
-            $secret = substr($secret, strlen(Webhook::SECRET_PREFIX));
+        if (!is_string($secret) || trim($secret) === '') {
+            $this->logger->error("Webhook rejected: signing secret is not configured");
+            throw new WebhookException("Webhook signing secret is not configured", 401);
         }
-        $this->secret = base64_decode($secret);
-        if (isset($headers['webhook-id']) && isset($headers['webhook-timestamp']) && isset($headers['webhook-signature'])) {
-            $msgId = $headers['webhook-id'];
-            $msgTimestamp = $headers['webhook-timestamp'];
-            $msgSignature = $headers['webhook-signature'];
-        } else {
+
+        $secret = trim($secret);
+        if (substr($secret, 0, strlen(self::SECRET_PREFIX)) === self::SECRET_PREFIX) {
+            $secret = substr($secret, strlen(self::SECRET_PREFIX));
+        }
+
+        $decoded = base64_decode($secret, true);
+        if ($decoded === false || $decoded === '') {
+            $this->logger->error("Webhook rejected: signing secret is invalid");
+            throw new WebhookException("Webhook signing secret is invalid", 401);
+        }
+        $this->secret = $decoded;
+
+        $msgId = $headers['webhook-id'] ?? null;
+        $msgTimestamp = $headers['webhook-timestamp'] ?? null;
+        $msgSignature = $headers['webhook-signature'] ?? null;
+
+        // Request::getHeader() returns false (not null) for missing headers.
+        if (!is_string($msgId) || $msgId === ''
+            || !is_string($msgTimestamp) || $msgTimestamp === ''
+            || !is_string($msgSignature) || $msgSignature === ''
+        ) {
             $this->logger->error("WEBHOOK Headers Not Sent");
-            throw new WebhookException("Missing required headers");
+            throw new WebhookException("Missing required headers", 401);
         }
 
-        $signature = $this->sign($msgId, $msgTimestamp, $payload);
-        $expectedSignature = explode(',', $signature, 2)[1];
-        $passedSignatures = explode(',', $msgSignature, 2);
+        if (!is_string($payload)) {
+            throw new WebhookException("Invalid payload", 400);
+        }
 
-        $version = $passedSignatures[0];
-        $passedSignature = $passedSignatures[1];
+        $this->assertTimestampFresh($msgTimestamp);
 
-        if (strcmp($version, "v1") == 0) {
-            if (hash_equals($expectedSignature, $passedSignature)) {
-                return json_decode($payload, true);
-            } else {
-                $this->logger->error("Webhook Signature not matching");
-                throw new WebhookException("No matching signature found");
+        $expectedSignature = explode(',', $this->sign($msgId, $msgTimestamp, $payload), 2)[1];
+
+        // The header may carry several space-separated "version,signature" pairs (key rotation).
+        foreach (preg_split('/\s+/', trim($msgSignature)) as $versionedSignature) {
+            $parts = explode(',', $versionedSignature, 2);
+            if (count($parts) !== 2 || $parts[0] !== 'v1') {
+                continue;
             }
-        } else {
-            $this->logger->warning("Version does not match");
-            throw new WebhookException("No matching version found");
+            if (hash_equals($expectedSignature, $parts[1])) {
+                $data = json_decode($payload, true);
+                if (!is_array($data)) {
+                    throw new WebhookException("Invalid JSON payload", 400);
+                }
+                return $data;
+            }
         }
+
+        $this->logger->error("Webhook Signature not matching");
+        throw new WebhookException("No matching signature found", 401);
     }
 
+    /**
+     * @param string $msgId
+     * @param string $timestamp
+     * @param string $payload
+     * @return string
+     * @throws WebhookException
+     */
     public function sign($msgId, $timestamp, $payload)
     {
-        $is_positive_integer = ctype_digit($timestamp);
-        if (!$is_positive_integer) {
-            throw new WebhookException("Invalid timestamp");
+        if (!is_string($timestamp) || !ctype_digit($timestamp)) {
+            throw new WebhookException("Invalid timestamp", 401);
         }
         $toSign = "{$msgId}.{$timestamp}.{$payload}";
         $hex_hash = hash_hmac('sha256', $toSign, $this->secret);
         $signature = base64_encode(pack('H*', $hex_hash));
         return "v1,{$signature}";
+    }
+
+    /**
+     * @param string $timestamp
+     * @throws WebhookException
+     */
+    private function assertTimestampFresh($timestamp)
+    {
+        if (!ctype_digit($timestamp)) {
+            throw new WebhookException("Invalid timestamp", 401);
+        }
+        if (abs(time() - (int)$timestamp) > self::TIMESTAMP_TOLERANCE) {
+            $this->logger->warning("Webhook rejected: timestamp outside tolerance window");
+            throw new WebhookException("Message timestamp too old or too new", 401);
+        }
     }
 }

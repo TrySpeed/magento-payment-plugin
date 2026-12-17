@@ -77,7 +77,25 @@ class Index extends Action implements CsrfAwareActionInterface
     public function execute()
     {
         try {
+            // Trace log for troubleshooting delivery problems: logged before any check.
+            // Contains no secrets (only whether the signature headers are present).
+            // Debug level: not written by default (the log handler writes INFO and above);
+            // change to info() temporarily when diagnosing webhook delivery.
+            $this->logger->debug('Webhook request received', [
+                'method'         => $this->request->getMethod(),
+                'remote_ip'      => $this->request->getClientIp(),
+                'user_agent'     => (string)$this->request->getHeader('User-Agent'),
+                'content_length' => strlen((string)$this->request->getContent()),
+                'has_id'         => $this->request->getHeader('Webhook-Id') !== false,
+                'has_timestamp'  => $this->request->getHeader('Webhook-Timestamp') !== false,
+                'has_signature'  => $this->request->getHeader('Webhook-Signature') !== false,
+                'timestamp_skew' => is_string($this->request->getHeader('Webhook-Timestamp'))
+                    ? time() - (int)$this->request->getHeader('Webhook-Timestamp')
+                    : null,
+            ]);
+
             if ($this->request->getMethod() !== 'POST') {
+                $this->logger->warning('Webhook rejected: method not allowed (405)');
                 $this->response->setStatusCode(405); // Method Not Allowed
                 return;
             }
@@ -91,26 +109,24 @@ class Index extends Action implements CsrfAwareActionInterface
                 'webhook-signature' => $this->request->getHeader('Webhook-Signature')
             ];
 
-            $trans_mode = $this->scopeConfig->getValue('payment/speedBitcoinPayment/speed_mode', \Magento\Store\Model\ScopeInterface::SCOPE_STORE);
-            if ($trans_mode == 'test') {
-                $secretkey = $this->scopeConfig->getValue('payment/speedBitcoinPayment/test/speed_test_sk', \Magento\Store\Model\ScopeInterface::SCOPE_STORE);
-            } elseif ($trans_mode == 'live') {
-                $secretkey = $this->scopeConfig->getValue('payment/speedBitcoinPayment/live/speed_live_sk', \Magento\Store\Model\ScopeInterface::SCOPE_STORE);
-            }
+            $secretkey = \Tryspeed\BitcoinPayment\Model\Config\LiveKeys::get(
+                $this->scopeConfig,
+                \Tryspeed\BitcoinPayment\Model\Config\LiveKeys::SIGNING_SECRET
+            );
             $payload = $this->request->getContent();
 
-            $data = $this->webhookHelper->verify($payload, $headers, $secretkey);
-
-            if (!$data) {
-                $this->logger->error('Invalid JSON payload received');
-                $this->response->setStatusCode(400); // Bad Request
+            try {
+                $data = $this->webhookHelper->verify($payload, $headers, $secretkey);
+            } catch (\Tryspeed\BitcoinPayment\Exception\WebhookException $e) {
+                $this->logger->error('Webhook verification failed: ' . $e->getMessage());
+                $this->response->setStatusCode((int)$e->statusCode ?: 401);
                 return;
             }
 
             $eventType = $data['event_type'] ?? null;
             $checkoutData = $data['data']['object'] ?? null;
 
-            if (!$eventType || !$checkoutData) {
+            if (!is_string($eventType) || !is_array($checkoutData)) {
                 $this->response->setStatusCode(400);
                 return;
             }
@@ -122,10 +138,11 @@ class Index extends Action implements CsrfAwareActionInterface
             }
 
             $orderId = $checkoutData['source_id'] ?? null;
-            if (!$orderId) {
+            if (!is_scalar($orderId) || !ctype_digit((string)$orderId)) {
                 $this->response->setStatusCode(400);
                 return;
             }
+            $orderId = (int)$orderId;
 
             $order = $this->orderRepository->load($orderId);
             if (!$order || !$order->getId()) {
@@ -135,6 +152,38 @@ class Index extends Action implements CsrfAwareActionInterface
 
             $this->logger->info("Processing order ID: {$orderId}");
 
+            $orderPayment = $order->getPayment();
+            if (!$orderPayment || $orderPayment->getMethod() !== 'speedBitcoinPayment') {
+                $this->logger->error("Order ID {$orderId} does not use the Speed payment method; ignoring webhook");
+                $this->response->setStatusCode(200);
+                return;
+            }
+
+            // Already processed (e.g. a retried webhook): acknowledge without changes.
+            if ($order->hasInvoices() && !$order->canInvoice()) {
+                $this->logger->info("Order ID {$orderId} already invoiced; ignoring duplicate webhook");
+                $this->response->setStatusCode(200);
+                return;
+            }
+
+            $mismatch = $this->getAmountMismatch($order, $checkoutData);
+            if ($mismatch !== null) {
+                $this->logger->error("Order ID {$orderId} payment mismatch: {$mismatch}");
+                $order->addStatusHistoryComment(
+                    __('Speed payment NOT accepted: %1. Checkout session: %2. Please review manually.',
+                        $mismatch,
+                        (string)($checkoutData['id'] ?? 'n/a')
+                    )
+                );
+                if ($order->canHold()) {
+                    $order->hold();
+                }
+                $this->orderRepository->save($order);
+                // Acknowledge so Speed does not keep retrying; the order is flagged for review.
+                $this->response->setStatusCode(200);
+                return;
+            }
+
             // Save payment info
             $payment = $order->getPayment();
             if ($payment) {
@@ -143,7 +192,7 @@ class Index extends Action implements CsrfAwareActionInterface
                 $payment->setAdditionalInformation('checkout_session_id', $checkoutData['id'] ?? null);
                 $payment->setAdditionalInformation('amount', $checkoutData['amount'] ?? null);
                 $payment->setAdditionalInformation('currency', $checkoutData['currency'] ?? null);
-                $payment->setAdditionalInformation('amount_paid', $checkoutData['amount_paid'] ?? null);
+                $payment->setAdditionalInformation('amount_paid', $checkoutData['amount_paid']  ?? null);
 
                 if (!empty($paymentInfo)) {
                     $payment->setAdditionalInformation('payment_id', $paymentInfo['id'] ?? null);
@@ -184,9 +233,61 @@ class Index extends Action implements CsrfAwareActionInterface
             }
 
             $this->response->setStatusCode(200);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $this->logger->error('Webhook processing failed: ' . $e->getMessage());
             $this->response->setStatusCode(500);
         }
+    }
+
+    /**
+     * Compare the paid checkout session against the order.
+     *
+     * @param Order $order
+     * @param array $checkoutData
+     * @return string|null Description of the mismatch, or null when amounts match.
+     */
+    private function getAmountMismatch(Order $order, array $checkoutData): ?string
+    {
+        $expectedAmount = round((float)$order->getBaseGrandTotal(), 2);
+        $expectedCurrency = strtoupper((string)$order->getBaseCurrencyCode());
+
+        $currency = strtoupper((string)($checkoutData['currency'] ?? ''));
+        if ($currency === '' || $currency !== $expectedCurrency) {
+            return sprintf('currency %s does not match order currency %s', $currency ?: '(none)', $expectedCurrency);
+        }
+
+        if (!isset($checkoutData['amount']) || !is_numeric($checkoutData['amount'])) {
+            return 'checkout amount missing';
+        }
+        $amount = round((float)$checkoutData['amount'], 2);
+        if (abs($amount - $expectedAmount) > 0.009) {
+            return sprintf('checkout amount %s does not match order total %s', $amount, $expectedAmount);
+        }
+
+        if (isset($checkoutData['amount_paid'])) {
+            if (!is_numeric($checkoutData['amount_paid'])) {
+                return 'amount_paid is not numeric';
+            }
+            // Apply the same rule Speed used to mark the session PAID:
+            // amount_paid >= amount - amount * (amount_paid_tolerance / 100). Defaults to 0% (full amount).
+            $tolerance = 0.0;
+            if (isset($checkoutData['amount_paid_tolerance']) && is_numeric($checkoutData['amount_paid_tolerance'])) {
+                $tolerance = min(100.0, max(0.0, (float)$checkoutData['amount_paid_tolerance']));
+            }
+            $minimumPaid = round($expectedAmount - ($expectedAmount * $tolerance / 100), 2);
+
+            $amountPaid = round((float)$checkoutData['amount_paid'], 2);
+            if ($amountPaid <= 0 || $amountPaid + 0.009 < $minimumPaid) {
+                return sprintf(
+                    'amount paid %s is less than required %s (order total %s, tolerance %s%%)',
+                    $amountPaid,
+                    $minimumPaid,
+                    $expectedAmount,
+                    $tolerance
+                );
+            }
+        }
+
+        return null;
     }
 }

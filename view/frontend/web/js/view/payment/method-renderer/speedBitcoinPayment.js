@@ -1,34 +1,24 @@
 define([
-  "ko",
   "jquery",
-  "Magento_Checkout/js/model/url-builder",
   "mage/url",
   "Magento_Checkout/js/model/quote",
   "Magento_Checkout/js/action/place-order",
   "Magento_Checkout/js/model/full-screen-loader",
-  "Magento_Ui/js/model/messageList",
-  "Magento_Customer/js/customer-data",
   "Magento_Checkout/js/view/payment/default",
   "mage/translate",
   "Magento_CheckoutAgreements/js/model/agreement-validator",
   "Magento_CheckoutAgreements/js/model/agreements-assigner",
-  "Magento_CheckoutAgreements/js/view/checkout-agreements",
   "domReady!",
 ], function (
-  ko,
   $,
-  urlBuilder,
   urlMaker,
   quote,
   placeOrderAction,
   fullScreenLoader,
-  globalMessageList,
-  customerData,
   Component,
   $t,
   agreementValidator,
-  agreementsAssigner,
-  CheckoutAgreements
+  agreementsAssigner
 ) {
   "use strict";
 
@@ -42,6 +32,9 @@ define([
     },
 
     webhookValidated: null,
+
+    // Incremented per webhook check; callbacks of superseded checks are ignored.
+    webhookCheckGeneration: 0,
 
     initObservable: function () {
       this._super().observe(["logoImage", "shouldDisplayImage"]);
@@ -103,6 +96,7 @@ define([
 
     selectPaymentMethod: function () {
       this._super();
+      this.validateWebhook();
       return true;
     },
 
@@ -133,6 +127,10 @@ define([
 
     validateWebhook: function () {
       var self = this;
+      var generation = ++self.webhookCheckGeneration;
+      var isCurrent = function () {
+        return generation === self.webhookCheckGeneration && self.isStillSelected();
+      };
 
       self.webhookValidated = null;
       self.isPlaceOrderActionAllowed(false);
@@ -144,7 +142,7 @@ define([
         timeout: 10000,
 
         success: function (response) {
-          if (!self.isStillSelected()) return;
+          if (!isCurrent()) return;
 
           if (!response.active) {
             self.webhookValidated = false;
@@ -164,13 +162,19 @@ define([
         },
 
         error: function () {
-          if (!self.isStillSelected()) return;
+          if (!isCurrent()) return;
 
           self.webhookValidated = false;
 
           self.messageContainer.addErrorMessage({
             message: $t("Unable to validate Webhook. Please try again."),
           });
+
+          if (typeof self.deselectPaymentMethod === "function") {
+            self.deselectPaymentMethod();
+          } else {
+            quote.paymentMethod(null);
+          }
 
           self.isPlaceOrderActionAllowed(false);
         },
@@ -223,11 +227,9 @@ define([
       this.isPlaceOrderActionAllowed(false);
       fullScreenLoader.startLoader();
 
-      var totals = quote.totals() || {};
+      // Amount and currency are determined server-side from the placed order.
       var postdata = {
-        currency: totals.base_currency_code,
-        amount: totals.base_grand_total,
-        quoteid: quote.getQuoteId(),
+        form_key: window.checkoutConfig.formKey,
       };
 
       placeOrderAction(paymentData, self.messageContainer)
@@ -240,7 +242,15 @@ define([
             showLoader: true,
             success: function (response) {
               fullScreenLoader.stopLoader();
-              window.location.href = response.redirect_url;
+              if (response && response.redirect_url) {
+                window.location.href = response.redirect_url;
+                return;
+              }
+              self.messageContainer.addErrorMessage({
+                message:
+                  (response && response.message) ||
+                  $t("Payment redirection failed."),
+              });
             },
             error: function () {
               fullScreenLoader.stopLoader();
