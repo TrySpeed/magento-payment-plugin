@@ -101,14 +101,14 @@
                     <validate>validate-livePk</validate>
                     <backend_model>Tryspeed\BitcoinPayment\Model\Config\Backend\LiveKey</backend_model>
                     <comment>
-                        <![CDATA[Retrieve your API key from your <a target="_blank" rel="noopener noreferrer" href="https://app.tryspeed.com">Speed account</a>. Any invalid values will be rejected, and only those starting with "rk_live_" will be saved.]]>
+                        <![CDATA[Retrieve your API key from your <a target="_blank" rel="noopener noreferrer" href="https://app.tryspeed.com/apikeys">Speed account</a>. Any invalid values will be rejected, and only those starting with "rk_live_" will be saved.]]>
                     </comment>
                 </field>
                 <field id="speed_webhook_url" translate="label" type="text" sortOrder="13" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>Webhook URL</label>
                     <frontend_model>Tryspeed\BitcoinPayment\Block\Adminhtml\Form\Field\Livewebhookurl</frontend_model>
                     <comment>
-                        <![CDATA[To mark an order as paid using a webhook, simply paste the URL provided above into the "Endpoint URL" field located in the "Speed > Developer > Webhooks" section.]]>
+                        <![CDATA[To mark an order as paid using a webhook, simply paste the URL provided above into the "Endpoint URL" field located in the <a target="_blank" rel="noopener noreferrer" href="https://app.tryspeed.com/webhooks">Speed account</a>.]]>
                     </comment>
                 </field>
                 <field id="speed_live_sk" translate="label" type="text" sortOrder="14" showInDefault="1" showInWebsite="1" showInStore="1">
@@ -116,7 +116,7 @@
                     <validate>validate-liveSsk</validate>
                     <backend_model>Tryspeed\BitcoinPayment\Model\Config\Backend\LiveKey</backend_model>
                     <comment>
-                        <![CDATA[To locate the "Webhook Signing Secret Key", access the endpoint added on your <a target="_blank" rel="noopener noreferrer" href="https://app.tryspeed.com">Speed account</a>, locate the signing secret key and click on "reveal". Any invalid values will be rejected, and only those beginning with "wsec_" will be saved.]]>
+                        <![CDATA[To locate the "Webhook Signing Secret Key", access the endpoint added on your <a target="_blank" rel="noopener noreferrer" href="https://app.tryspeed.com/webhooks">Speed account</a>, locate the signing secret key and click on "reveal". Any invalid values will be rejected, and only those beginning with "wsec_" will be saved.]]>
                     </comment>
                 </field>
                 <field id="key_validation" translate="label" type="text" sortOrder="15" showInDefault="1" showInWebsite="1" showInStore="1">
